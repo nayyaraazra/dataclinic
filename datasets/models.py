@@ -63,12 +63,12 @@ class DatasetColumn(models.Model):
 
 class ValidationRule(models.Model):
     class RuleType(models.TextChoices):
-        NOT_NULL = 'not_null', 'Not Null'
+        REQUIRED = 'required', 'Required'
         UNIQUE = 'unique', 'Unique'
-        DATA_TYPE = 'data_type', 'Data Type'
-        RANGE = 'range', 'Range'
+        EMAIL = 'email', 'Email Format'
+        NUMERIC_RANGE = 'numeric_range', 'Numeric Range'
+        DATE_FORMAT = 'date_format', 'Date Format'
         ALLOWED_VALUES = 'allowed_values', 'Allowed Values'
-        REGEX = 'regex', 'Regex'
 
     dataset = models.ForeignKey(
         Dataset,
