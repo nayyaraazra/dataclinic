@@ -1,0 +1,117 @@
+{% extends 'base.html' %}
+
+{% block title %}{{ dataset.name }} &mdash; Preview &mdash; DataClinic{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
+  <div>
+    <h1 class="h3 fw-bold mb-1">{{ dataset.name }}</h1>
+    <p class="text-muted small mb-0">
+      Uploaded {{ dataset.uploaded_at|date:"M d, Y H:i" }}
+      &middot; {{ dataset.row_count }} rows
+      &middot; {{ dataset.column_count }} columns
+    </p>
+  </div>
+  <div class="d-flex gap-2">
+    <a href="{% url 'datasets:list' %}" class="btn btn-outline-secondary btn-sm">Back to Library</a>
+    <button
+      type="button"
+      class="btn btn-outline-danger btn-sm"
+      data-bs-toggle="modal"
+      data-bs-target="#deletePreviewModal"
+    >
+      Delete
+    </button>
+  </div>
+</div>
+
+{% if error_message %}
+  <div class="alert alert-danger" role="alert">{{ error_message }}</div>
+{% elif rows %}
+  <div class="card card-elevated overflow-hidden mb-3">
+    <div class="table-responsive">
+      <table class="table table-striped table-hover table-bordered align-middle mb-0 preview-table">
+        <thead class="table-light">
+          <tr>
+            <th scope="col" class="text-muted text-end" style="width: 1%;">#</th>
+            {% for col in columns %}
+              <th scope="col">{{ col }}</th>
+            {% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for row_number, values in rows %}
+            <tr>
+              <td class="text-muted text-end small">{{ row_number }}</td>
+              {% for value in values %}
+                <td title="{{ value }}">
+                  {% if value == "" %}
+                    <span class="text-muted fst-italic">&mdash;</span>
+                  {% else %}
+                    {{ value }}
+                  {% endif %}
+                </td>
+              {% endfor %}
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <span class="text-muted small">
+      Showing rows {{ start_row }}&ndash;{{ end_row }} of {{ dataset.row_count }}
+      &middot; Page {{ page }} of {{ total_pages }}
+    </span>
+    {% if total_pages > 1 %}
+      <nav aria-label="Dataset preview pagination">
+        <ul class="pagination pagination-sm mb-0">
+          {% if has_previous %}
+            <li class="page-item">
+              <a class="page-link" href="?page={{ previous_page }}">Previous</a>
+            </li>
+          {% else %}
+            <li class="page-item disabled"><span class="page-link">Previous</span></li>
+          {% endif %}
+
+          <li class="page-item active" aria-current="page">
+            <span class="page-link">Page {{ page }} of {{ total_pages }}</span>
+          </li>
+
+          {% if has_next %}
+            <li class="page-item">
+              <a class="page-link" href="?page={{ next_page }}">Next</a>
+            </li>
+          {% else %}
+            <li class="page-item disabled"><span class="page-link">Next</span></li>
+          {% endif %}
+        </ul>
+      </nav>
+    {% endif %}
+  </div>
+{% else %}
+  <div class="alert alert-info" role="alert">This dataset has no rows to display.</div>
+{% endif %}
+
+<div class="modal fade" id="deletePreviewModal" tabindex="-1" aria-labelledby="deletePreviewModalLabel" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2 class="modal-title h5 fw-semibold" id="deletePreviewModalLabel">Delete dataset</h2>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        Are you sure you want to delete <strong>{{ dataset.name }}</strong>? This will permanently remove the CSV file along with its columns, rules, runs, and issues.
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+        <form method="post" action="{% url 'datasets:delete' dataset.pk %}">
+          {% csrf_token %}
+          <button type="submit" class="btn btn-danger">Delete permanently</button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

@@ -12,6 +12,8 @@ https://docs.djangoproject.com/en/4.2/ref/settings/
 
 from pathlib import Path
 
+from django.contrib.messages import constants as messages
+
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -124,8 +126,14 @@ MEDIA_URL = 'media/'
 MEDIA_ROOT = BASE_DIR / 'media'
 
 # Auth redirects
-LOGIN_URL = '/accounts/login/'
-LOGIN_REDIRECT_URL = '/'
+LOGIN_URL = 'accounts:login'
+LOGIN_REDIRECT_URL = 'datasets:list'
+LOGOUT_REDIRECT_URL = 'accounts:login'
+
+# Bootstrap alert mapping for Django messages
+MESSAGE_TAGS = {
+    messages.ERROR: 'danger',
+}
 
 # Custom upload settings
 MAX_UPLOAD_SIZE_MB = 10
