@@ -1,0 +1,122 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}{{ dataset.name }} &mdash; Rules &mdash; DataClinic{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-3">
+  <div>
+    <h1 class="h3 fw-bold mb-1">{{ dataset.name }}</h1>
+    <p class="text-muted small mb-0">Configure validation rules and run checks. Only <code>Required</code> flags blank values; all other rules skip blanks.</p>
+  </div>
+  <div class="d-flex gap-2">
+    <button type="button" class="btn btn-success btn-sm" id="runValidationBtn">
+      <span class="spinner-border spinner-border-sm me-1 d-none" id="runSpinner" role="status" aria-hidden="true"></span>
+      Run Validation
+    </button>
+    <a href="{% url 'datasets:list' %}" class="btn btn-outline-secondary btn-sm">Back to Library</a>
+  </div>
+</div>
+
+{% include 'datasets/_nav.html' with active_tab='rules' %}
+
+<div id="rulesAlert" class="alert d-none" role="alert"></div>
+
+<div class="row g-4">
+  <div class="col-lg-5">
+    <div class="card card-elevated p-4">
+      <h2 class="h5 fw-semibold mb-3">Add Validation Rule</h2>
+      <form id="addRuleForm" novalidate>
+        {% csrf_token %}
+        <div class="mb-3">
+          <label for="ruleColumn" class="form-label fw-medium">Column</label>
+          <select id="ruleColumn" class="form-select" required>
+            {% for col in columns %}
+              <option value="{{ col.name }}">{{ col.name }} ({{ col.detected_type }})</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="mb-3">
+          <label for="ruleType" class="form-label fw-medium">Rule Type</label>
+          <select id="ruleType" class="form-select" required>
+            {% for value, label in rule_types %}
+              <option value="{{ value }}">{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div id="paramNumericRange" class="param-group d-none">
+          <div class="row g-2 mb-3">
+            <div class="col-6">
+              <label for="paramMin" class="form-label small fw-medium">Minimum (optional)</label>
+              <input type="number" step="any" id="paramMin" class="form-control" placeholder="e.g. 0">
+            </div>
+            <div class="col-6">
+              <label for="paramMax" class="form-label small fw-medium">Maximum (optional)</label>
+              <input type="number" step="any" id="paramMax" class="form-control" placeholder="e.g. 100">
+            </div>
+          </div>
+          <div class="form-text mb-3">Provide at least a min or max. Non-numeric values are also flagged.</div>
+        </div>
+
+        <div id="paramDateFormat" class="param-group d-none mb-3">
+          <label for="paramDateFmt" class="form-label small fw-medium">Date Format</label>
+          <input type="text" id="paramDateFmt" class="form-control" value="%Y-%m-%d" placeholder="%Y-%m-%d">
+          <div class="form-text">Python strftime format, e.g. <code>%Y-%m-%d</code> or <code>%d/%m/%Y</code>.</div>
+        </div>
+
+        <div id="paramAllowedValues" class="param-group d-none mb-3">
+          <label for="paramValues" class="form-label small fw-medium">Allowed Values (comma-separated)</label>
+          <input type="text" id="paramValues" class="form-control" placeholder="Active, Inactive, Pending">
+          <div class="form-text">Case-sensitive exact match after trimming whitespace.</div>
+        </div>
+
+        <button type="submit" class="btn btn-primary w-100" id="addRuleSubmitBtn">Add Rule</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="col-lg-7">
+    <div class="card card-elevated overflow-hidden">
+      <div class="card-header bg-white fw-semibold d-flex justify-content-between align-items-center">
+        <span>Configured Rules</span>
+        <span class="badge text-bg-light text-dark" id="rulesCountBadge">{{ rules|length }}</span>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+          <thead class="table-light">
+            <tr>
+              <th>Column</th>
+              <th>Rule</th>
+              <th>Parameters</th>
+              <th>Status</th>
+              <th class="text-end">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="rulesTableBody">
+            <tr>
+              <td colspan="5" class="text-center text-muted py-4">Loading rules&hellip;</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div id="latestRunBanner" class="card card-elevated p-3 mt-3 d-none"></div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{% static 'js/common.js' %}"></script>
+<script src="{% static 'js/rules.js' %}"></script>
+<script>
+  window.DataClinicRules.init({
+    rulesUrl: "{% url 'api_dataset_rules' dataset.pk %}",
+    validateUrl: "{% url 'api_dataset_validate' dataset.pk %}",
+    toggleUrlTemplate: "{% url 'api_rule_toggle' 0 %}",
+    deleteUrlTemplate: "{% url 'api_rule_delete' 0 %}",
+  });
+</script>
+{% endblock %}

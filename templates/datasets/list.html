@@ -37,6 +37,8 @@
               <td class="text-muted small text-nowrap">{{ dataset.uploaded_at|date:"M d, Y H:i" }}</td>
               <td class="text-end text-nowrap">
                 <a href="{% url 'datasets:preview' dataset.pk %}" class="btn btn-outline-primary btn-sm me-1">View</a>
+                <a href="{% url 'datasets:profile' dataset.pk %}" class="btn btn-outline-secondary btn-sm me-1">Profile</a>
+                <a href="{% url 'datasets:report' dataset.pk %}" class="btn btn-outline-secondary btn-sm me-1">Report</a>
                 <button
                   type="button"
                   class="btn btn-outline-danger btn-sm"

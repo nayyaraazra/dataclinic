@@ -1,0 +1,422 @@
+import json
+import math
+from urllib.parse import quote
+
+import pandas as pd
+from django.contrib.auth.decorators import login_required
+from django.core.paginator import Paginator
+from django.db import transaction
+from django.http import JsonResponse
+from django.shortcuts import get_object_or_404
+from django.urls import reverse
+from django.views.decorators.http import require_GET, require_POST
+
+from .models import (
+    Dataset,
+    IssueReview,
+    IssueStatus,
+    ValidationIssue,
+    ValidationRule,
+    ValidationRun,
+)
+from .services.cleaning import apply_cleaning_operations, validate_operations
+from .services.profiling import load_dataframe, sync_dataset_profile
+from .services.scoring import build_dataset_report
+from .services.validation import execute_validation_run, validate_rule_parameters
+
+ISSUES_PER_PAGE = 25
+PREVIEW_ROWS_PER_PAGE = 25
+
+
+# ---------------------------------------------------------------------------
+# Ownership helpers (always filter through owner chain)
+# ---------------------------------------------------------------------------
+
+def _get_owned_dataset(user, pk):
+    return get_object_or_404(Dataset, pk=pk, owner=user)
+
+
+def _get_owned_rule(user, rule_id):
+    return get_object_or_404(
+        ValidationRule.objects.select_related('dataset'),
+        pk=rule_id,
+        dataset__owner=user,
+    )
+
+
+def _get_owned_run(user, run_id):
+    return get_object_or_404(
+        ValidationRun.objects.select_related('dataset'),
+        pk=run_id,
+        dataset__owner=user,
+    )
+
+
+def _get_owned_issue(user, issue_id):
+    return get_object_or_404(
+        ValidationIssue.objects.select_related('run', 'run__dataset', 'rule'),
+        pk=issue_id,
+        run__dataset__owner=user,
+    )
+
+
+def _parse_json_body(request):
+    try:
+        data = json.loads(request.body.decode('utf-8') or '{}')
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None, JsonResponse({'error': 'Invalid JSON payload.'}, status=400)
+    if not isinstance(data, dict):
+        return None, JsonResponse({'error': 'JSON body must be an object.'}, status=400)
+    return data, None
+
+
+def _serialize_rule(rule):
+    return {
+        'id': rule.pk,
+        'dataset_id': rule.dataset_id,
+        'column_name': rule.column_name,
+        'rule_type': rule.rule_type,
+        'rule_type_label': rule.get_rule_type_display(),
+        'parameters': rule.parameters,
+        'is_active': rule.is_active,
+    }
+
+
+def _serialize_run(run):
+    return {
+        'id': run.pk,
+        'dataset_id': run.dataset_id,
+        'started_at': run.started_at.isoformat(),
+        'completed_at': run.completed_at.isoformat() if run.completed_at else None,
+        'status': run.status,
+        'summary': run.summary,
+        'detail_url': reverse('datasets:run_detail', args=[run.pk]),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Dataset list, preview, profile
+# ---------------------------------------------------------------------------
+
+@login_required
+@require_GET
+def api_dataset_list(request):
+    datasets = Dataset.objects.filter(owner=request.user)
+    return JsonResponse({
+        'datasets': [
+            {
+                'id': ds.pk,
+                'name': ds.name,
+                'row_count': ds.row_count,
+                'column_count': ds.column_count,
+                'uploaded_at': ds.uploaded_at.isoformat(),
+                'preview_url': reverse('datasets:preview', args=[ds.pk]),
+            }
+            for ds in datasets
+        ]
+    })
+
+
+@login_required
+@require_GET
+def api_dataset_preview(request, pk):
+    dataset = _get_owned_dataset(request.user, pk)
+    try:
+        df = load_dataframe(dataset)
+    except FileNotFoundError:
+        return JsonResponse({'error': 'CSV file not found on disk.'}, status=404)
+    except (pd.errors.EmptyDataError, pd.errors.ParserError, UnicodeDecodeError, OSError):
+        return JsonResponse({'error': 'Unable to read CSV file.'}, status=400)
+
+    total_rows = int(len(df))
+    total_pages = max(1, math.ceil(total_rows / PREVIEW_ROWS_PER_PAGE))
+    try:
+        page = int(request.GET.get('page', 1))
+    except (TypeError, ValueError):
+        page = 1
+    page = max(1, min(page, total_pages))
+
+    start_idx = (page - 1) * PREVIEW_ROWS_PER_PAGE
+    end_idx = start_idx + PREVIEW_ROWS_PER_PAGE
+    page_df = df.iloc[start_idx:end_idx]
+
+    return JsonResponse({
+        'dataset_id': dataset.pk,
+        'name': dataset.name,
+        'columns': list(df.columns),
+        'rows': [
+            {'row_number': start_idx + offset + 1, 'values': values}
+            for offset, values in enumerate(page_df.values.tolist())
+        ],
+        'page': page,
+        'total_pages': total_pages,
+        'total_rows': total_rows,
+    })
+
+
+@login_required
+@require_GET
+def api_dataset_profile(request, pk):
+    dataset = _get_owned_dataset(request.user, pk)
+    try:
+        profile = sync_dataset_profile(dataset)
+    except FileNotFoundError:
+        return JsonResponse({'error': 'CSV file not found on disk.'}, status=404)
+    except (pd.errors.EmptyDataError, pd.errors.ParserError, UnicodeDecodeError, OSError):
+        return JsonResponse({'error': 'Unable to profile CSV file.'}, status=400)
+
+    return JsonResponse({
+        'dataset_id': dataset.pk,
+        'name': dataset.name,
+        **profile,
+    })
+
+
+# ---------------------------------------------------------------------------
+# Validation rules (list, create, toggle, delete)
+# ---------------------------------------------------------------------------
+
+@login_required
+def api_dataset_rules(request, pk):
+    dataset = _get_owned_dataset(request.user, pk)
+
+    if request.method == 'GET':
+        rules = dataset.rules.order_by('id')
+        return JsonResponse({'rules': [_serialize_rule(r) for r in rules]})
+
+    if request.method != 'POST':
+        return JsonResponse({'error': 'Method not allowed.'}, status=405)
+
+    data, error_resp = _parse_json_body(request)
+    if error_resp:
+        return error_resp
+
+    column_name = str(data.get('column_name', '')).strip()
+    rule_type = str(data.get('rule_type', '')).strip()
+    raw_params = data.get('parameters', {})
+
+    # Validate column exists in this dataset
+    valid_columns = set(dataset.columns.values_list('name', flat=True))
+    if not valid_columns:
+        try:
+            profile = sync_dataset_profile(dataset)
+            valid_columns = {c['name'] for c in profile['columns']}
+        except Exception:
+            return JsonResponse({'error': 'Unable to inspect dataset columns.'}, status=400)
+
+    if column_name not in valid_columns:
+        return JsonResponse({'error': f'Column "{column_name}" does not exist in this dataset.'}, status=400)
+
+    # Validate rule type
+    valid_rule_types = set(ValidationRule.RuleType.values)
+    if rule_type not in valid_rule_types:
+        return JsonResponse({'error': f'Invalid rule type: "{rule_type}".'}, status=400)
+
+    # Validate parameters server-side
+    cleaned_params, param_error = validate_rule_parameters(rule_type, raw_params)
+    if param_error:
+        return JsonResponse({'error': param_error}, status=400)
+
+    # Reject duplicate identical active rule
+    duplicate_exists = dataset.rules.filter(
+        column_name=column_name,
+        rule_type=rule_type,
+        parameters=cleaned_params,
+        is_active=True,
+    ).exists()
+    if duplicate_exists:
+        return JsonResponse(
+            {'error': 'An identical active rule already exists for this column.'},
+            status=400,
+        )
+
+    rule = ValidationRule.objects.create(
+        dataset=dataset,
+        column_name=column_name,
+        rule_type=rule_type,
+        parameters=cleaned_params,
+        is_active=True,
+    )
+    return JsonResponse({'rule': _serialize_rule(rule)}, status=201)
+
+
+@login_required
+@require_POST
+def api_rule_toggle(request, rule_id):
+    rule = _get_owned_rule(request.user, rule_id)
+    rule.is_active = not rule.is_active
+    rule.save(update_fields=['is_active'])
+    return JsonResponse({'rule': _serialize_rule(rule)})
+
+
+@login_required
+@require_POST
+def api_rule_delete(request, rule_id):
+    rule = _get_owned_rule(request.user, rule_id)
+    deleted_id = rule.pk
+    rule.delete()
+    return JsonResponse({'deleted_id': deleted_id})
+
+
+# ---------------------------------------------------------------------------
+# Validation execution & issue listing/review
+# ---------------------------------------------------------------------------
+
+@login_required
+@require_POST
+def api_dataset_validate(request, pk):
+    dataset = _get_owned_dataset(request.user, pk)
+    try:
+        run = execute_validation_run(dataset)
+    except Exception as exc:
+        return JsonResponse({'error': f'Validation failed: {exc}'}, status=500)
+
+    return JsonResponse({'run': _serialize_run(run)}, status=201)
+
+
+@login_required
+@require_GET
+def api_run_issues(request, run_id):
+    run = _get_owned_run(request.user, run_id)
+    qs = run.issues.select_related('rule').order_by('row_number', 'column_name', 'id')
+
+    status_filter = request.GET.get('status', '').strip()
+    if status_filter and status_filter in IssueStatus.values:
+        qs = qs.filter(status=status_filter)
+
+    column_filter = request.GET.get('column', '').strip()
+    if column_filter:
+        qs = qs.filter(column_name=column_filter)
+
+    rule_type_filter = request.GET.get('rule_type', '').strip()
+    if rule_type_filter:
+        if rule_type_filter == 'deleted':
+            qs = qs.filter(rule__isnull=True)
+        elif rule_type_filter in ValidationRule.RuleType.values:
+            qs = qs.filter(rule__rule_type=rule_type_filter)
+
+    paginator = Paginator(qs, ISSUES_PER_PAGE)
+    page_obj = paginator.get_page(request.GET.get('page', 1))
+
+    issues = [
+        {
+            'id': issue.pk,
+            'row_number': issue.row_number,
+            'column_name': issue.column_name,
+            'original_value': issue.original_value,
+            'message': issue.message,
+            'status': issue.status,
+            'rule_id': issue.rule_id,
+            'rule_type': issue.rule.rule_type if issue.rule else None,
+            'rule_type_label': issue.rule.get_rule_type_display() if issue.rule else 'Deleted rule',
+            'review_count': issue.reviews.count(),
+        }
+        for issue in page_obj.object_list
+    ]
+
+    return JsonResponse({
+        'run': _serialize_run(run),
+        'issues': issues,
+        'page': page_obj.number,
+        'total_pages': page_obj.paginator.num_pages,
+        'total_issues': page_obj.paginator.count,
+        'has_previous': page_obj.has_previous(),
+        'has_next': page_obj.has_next(),
+    })
+
+
+@login_required
+@require_POST
+def api_issue_review(request, issue_id):
+    issue = _get_owned_issue(request.user, issue_id)
+    data, error_resp = _parse_json_body(request)
+    if error_resp:
+        return error_resp
+
+    action = str(data.get('status') or data.get('action') or '').strip()
+    notes = str(data.get('notes', '')).strip()
+
+    if action not in IssueStatus.values:
+        return JsonResponse({'error': f'Invalid review status: "{action}".'}, status=400)
+
+    with transaction.atomic():
+        review = IssueReview.objects.create(
+            issue=issue,
+            reviewer=request.user,
+            action=action,
+            notes=notes,
+        )
+        issue.status = action
+        issue.save(update_fields=['status'])
+
+    return JsonResponse({
+        'issue': {
+            'id': issue.pk,
+            'status': issue.status,
+            'review_count': issue.reviews.count(),
+        },
+        'review': {
+            'id': review.pk,
+            'action': review.action,
+            'notes': review.notes,
+            'reviewer': request.user.username,
+            'reviewed_at': review.reviewed_at.isoformat(),
+        },
+    })
+
+
+# ---------------------------------------------------------------------------
+# Selective cleaning & quality report
+# ---------------------------------------------------------------------------
+
+@login_required
+@require_POST
+def api_dataset_clean(request, pk):
+    dataset = _get_owned_dataset(request.user, pk)
+    data, error_resp = _parse_json_body(request)
+    if error_resp:
+        return error_resp
+
+    mode = str(data.get('mode', 'preview')).strip().lower()
+    if mode not in ('preview', 'confirm'):
+        return JsonResponse({'error': 'Mode must be "preview" or "confirm".'}, status=400)
+
+    raw_ops = data.get('operations', [])
+    try:
+        df = load_dataframe(dataset)
+    except FileNotFoundError:
+        return JsonResponse({'error': 'CSV file not found on disk.'}, status=404)
+    except (pd.errors.EmptyDataError, pd.errors.ParserError, UnicodeDecodeError, OSError):
+        return JsonResponse({'error': 'Unable to read CSV file for cleaning.'}, status=400)
+
+    normalized_ops, op_error = validate_operations(raw_ops, list(df.columns))
+    if op_error:
+        return JsonResponse({'error': op_error}, status=400)
+
+    _, report = apply_cleaning_operations(df, normalized_ops)
+    response_payload = {
+        'mode': mode,
+        'operations': normalized_ops,
+        **report,
+    }
+    if mode == 'confirm':
+        ops_json = json.dumps(normalized_ops)
+        export_url = reverse('datasets:export', args=[dataset.pk]) + f'?ops={quote(ops_json)}'
+        response_payload['confirmed'] = True
+        response_payload['export_url'] = export_url
+
+    return JsonResponse(response_payload)
+
+
+@login_required
+@require_GET
+def api_dataset_report(request, pk):
+    dataset = _get_owned_dataset(request.user, pk)
+    try:
+        report = build_dataset_report(dataset)
+    except FileNotFoundError:
+        return JsonResponse({'error': 'CSV file not found on disk.'}, status=404)
+    except (pd.errors.EmptyDataError, pd.errors.ParserError, UnicodeDecodeError, OSError):
+        return JsonResponse({'error': 'Unable to generate quality report.'}, status=400)
+
+    return JsonResponse(report)

@@ -30,3 +30,23 @@
   border: 1px solid rgba(0, 0, 0, 0.08);
   box-shadow: 0 0.125rem 0.5rem rgba(0, 0, 0, 0.04);
 }
+
+.chart-container {
+  position: relative;
+  height: 280px;
+  width: 100%;
+}
+
+.dataset-subnav::-webkit-scrollbar {
+  height: 4px;
+}
+
+@media (max-width: 576px) {
+  .chart-container {
+    height: 220px;
+  }
+
+  .btn-sm {
+    padding: 0.35rem 0.6rem;
+  }
+}

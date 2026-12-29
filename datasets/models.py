@@ -65,7 +65,7 @@ class ValidationRule(models.Model):
     class RuleType(models.TextChoices):
         REQUIRED = 'required', 'Required'
         UNIQUE = 'unique', 'Unique'
-        EMAIL = 'email', 'Email Format'
+        EMAIL_FORMAT = 'email_format', 'Email Format'
         NUMERIC_RANGE = 'numeric_range', 'Numeric Range'
         DATE_FORMAT = 'date_format', 'Date Format'
         ALLOWED_VALUES = 'allowed_values', 'Allowed Values'

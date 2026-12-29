@@ -1,0 +1,11 @@
+student_id,full_name,email,age,enrolled_date,status,is_active
+00101,Alice Johnson,alice@example.com,20,2026-09-01,Active,yes
+00102,Bob Smith,not-an-email,22,2026-09-02,Inactive,no
+00103,,carol@example.com,15,2026-13-40,Active,yes
+00104,David Lee,david@example.com,abc,2026-09-04,Pending,no
+00101,Alice Johnson,alice@example.com,20,2026-09-01,Active,yes
+00105,Eva Martinez,eva@example.com,65,09/05/2026,active,yes
+00106,Frank Wu,,19,2026-09-06,Active,yes
+00107,Grace Kim,grace@example.com,21,2026-09-07,Active,no
+00108,Henry Park,henry@example.com, ,2026-09-08,Graduated,yes
+00109,Iris Chen,iris@example.com,23,2026-9-9,Active,yes

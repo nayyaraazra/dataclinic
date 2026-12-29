@@ -1,15 +1,27 @@
+import io
+import json
 import math
+import re
 
 import pandas as pd
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
 from .forms import DatasetUploadForm
-from .models import Dataset
+from .models import Dataset, IssueStatus, ValidationRule, ValidationRun
+from .services.cleaning import apply_cleaning_operations, validate_operations
+from .services.profiling import load_dataframe, sync_dataset_profile
+from .services.scoring import build_dataset_report
 
 ROWS_PER_PAGE = 25
+
+
+def _sanitize_filename(name):
+    cleaned = re.sub(r'[^A-Za-z0-9_\-]+', '_', name).strip('_')
+    return cleaned[:80] or 'dataset'
 
 
 @login_required
@@ -28,6 +40,12 @@ def dataset_upload(request):
             dataset.row_count = form.row_count
             dataset.column_count = form.column_count
             dataset.save()
+
+            # Automatically generate initial column profile on upload
+            try:
+                sync_dataset_profile(dataset)
+            except Exception:
+                pass
 
             messages.success(
                 request,
@@ -101,3 +119,164 @@ def dataset_delete(request, pk):
     dataset.delete()
     messages.success(request, f'Dataset "{name}" deleted.')
     return redirect('datasets:list')
+
+
+@login_required
+def dataset_profile(request, pk):
+    dataset = get_object_or_404(Dataset, pk=pk, owner=request.user)
+    error_message = None
+    profile = None
+    try:
+        profile = sync_dataset_profile(dataset)
+    except FileNotFoundError:
+        error_message = 'The CSV file for this dataset could not be found on disk.'
+    except (pd.errors.EmptyDataError, pd.errors.ParserError, UnicodeDecodeError, OSError):
+        error_message = 'Unable to profile this CSV file.'
+
+    return render(
+        request,
+        'datasets/profile.html',
+        {
+            'dataset': dataset,
+            'profile': profile,
+            'error_message': error_message,
+        },
+    )
+
+
+@login_required
+def dataset_rules(request, pk):
+    dataset = get_object_or_404(Dataset, pk=pk, owner=request.user)
+    if not dataset.columns.exists():
+        try:
+            sync_dataset_profile(dataset)
+        except Exception:
+            pass
+    columns = list(dataset.columns.order_by('id'))
+    rules = list(dataset.rules.order_by('id'))
+    runs = list(dataset.runs.order_by('-started_at')[:10])
+    return render(
+        request,
+        'datasets/rules.html',
+        {
+            'dataset': dataset,
+            'columns': columns,
+            'rules': rules,
+            'runs': runs,
+            'rule_types': ValidationRule.RuleType.choices,
+        },
+    )
+
+
+@login_required
+def dataset_validation_history(request, pk):
+    dataset = get_object_or_404(Dataset, pk=pk, owner=request.user)
+    runs = list(dataset.runs.order_by('-started_at'))
+    return render(
+        request,
+        'datasets/validation.html',
+        {
+            'dataset': dataset,
+            'runs': runs,
+        },
+    )
+
+
+@login_required
+def validation_run_detail(request, run_id):
+    run = get_object_or_404(
+        ValidationRun.objects.select_related('dataset'),
+        pk=run_id,
+        dataset__owner=request.user,
+    )
+    dataset = run.dataset
+    column_names = sorted(
+        set(dataset.columns.values_list('name', flat=True))
+        | set(run.issues.values_list('column_name', flat=True))
+    )
+    return render(
+        request,
+        'datasets/run_detail.html',
+        {
+            'dataset': dataset,
+            'run': run,
+            'statuses': IssueStatus.choices,
+            'rule_types': ValidationRule.RuleType.choices,
+            'column_names': column_names,
+        },
+    )
+
+
+@login_required
+def dataset_clean(request, pk):
+    dataset = get_object_or_404(Dataset, pk=pk, owner=request.user)
+    if not dataset.columns.exists():
+        try:
+            sync_dataset_profile(dataset)
+        except Exception:
+            pass
+    columns = list(dataset.columns.order_by('id').values_list('name', flat=True))
+    return render(
+        request,
+        'datasets/clean.html',
+        {
+            'dataset': dataset,
+            'columns': columns,
+        },
+    )
+
+
+@login_required
+def dataset_report(request, pk):
+    dataset = get_object_or_404(Dataset, pk=pk, owner=request.user)
+    report = None
+    error_message = None
+    try:
+        report = build_dataset_report(dataset)
+    except FileNotFoundError:
+        error_message = 'The CSV file for this dataset could not be found on disk.'
+    except (pd.errors.EmptyDataError, pd.errors.ParserError, UnicodeDecodeError, OSError):
+        error_message = 'Unable to build a report for this CSV file.'
+
+    return render(
+        request,
+        'reports/report.html',
+        {
+            'dataset': dataset,
+            'report': report,
+            'error_message': error_message,
+        },
+    )
+
+
+@login_required
+def dataset_export(request, pk):
+    dataset = get_object_or_404(Dataset, pk=pk, owner=request.user)
+    try:
+        df = load_dataframe(dataset)
+    except FileNotFoundError:
+        return HttpResponse('CSV file not found.', status=404)
+    except (pd.errors.EmptyDataError, pd.errors.ParserError, UnicodeDecodeError, OSError):
+        return HttpResponse('Unable to read CSV file for export.', status=400)
+
+    raw_ops = request.GET.get('ops', '').strip()
+    if raw_ops:
+        try:
+            parsed_ops = json.loads(raw_ops)
+        except json.JSONDecodeError:
+            return HttpResponse('Invalid cleaning operations JSON.', status=400)
+        normalized_ops, error = validate_operations(parsed_ops, list(df.columns))
+        if error:
+            return HttpResponse(error, status=400)
+        cleaned_df, _ = apply_cleaning_operations(df, normalized_ops)
+    else:
+        cleaned_df = df
+
+    buffer = io.StringIO()
+    cleaned_df.to_csv(buffer, index=False, encoding='utf-8')
+    csv_bytes = buffer.getvalue().encode('utf-8')
+
+    filename = f'{_sanitize_filename(dataset.name)}_cleaned.csv'
+    response = HttpResponse(csv_bytes, content_type='text/csv; charset=utf-8')
+    response['Content-Disposition'] = f'attachment; filename="{filename}"'
+    return response

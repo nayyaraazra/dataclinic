@@ -1,0 +1,6 @@
+order_id,customer_email,amount,order_date,shipped,region
+ORD-001,buyer1@example.com,49.99,2026-10-01,true,North
+ORD-002,buyer2@example.com,120.50,2026-10-02,false,South
+ORD-003,buyer3@example.com,75.00,2026-10-03,true,East
+ORD-004,buyer4@example.com,200.00,2026-10-04,true,West
+ORD-005,buyer5@example.com,34.25,2026-10-05,false,North

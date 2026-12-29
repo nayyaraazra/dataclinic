@@ -1,0 +1,171 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}{{ dataset.name }} &mdash; Clean &mdash; DataClinic{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-3">
+  <div>
+    <h1 class="h3 fw-bold mb-1">{{ dataset.name }}</h1>
+    <p class="text-muted small mb-0">
+      Build selective cleaning operations on a working copy. Your original CSV is never modified.
+      Execution order: <strong>replace &rarr; fill &rarr; exclude &rarr; deduplicate</strong>.
+    </p>
+  </div>
+  <a href="{% url 'datasets:list' %}" class="btn btn-outline-secondary btn-sm">Back to Library</a>
+</div>
+
+{% include 'datasets/_nav.html' with active_tab='clean' %}
+
+<div id="cleanAlert" class="alert d-none" role="alert"></div>
+
+<div class="row g-4">
+  <div class="col-lg-5">
+    <div class="card card-elevated p-4">
+      <h2 class="h5 fw-semibold mb-3">Add Cleaning Operation</h2>
+      <form id="addOpForm" novalidate>
+        <div class="mb-3">
+          <label for="opType" class="form-label fw-medium">Operation</label>
+          <select id="opType" class="form-select">
+            <option value="replace">Replace values</option>
+            <option value="fill">Fill missing values</option>
+            <option value="exclude">Exclude rows (by original row #)</option>
+            <option value="deduplicate">Remove duplicates</option>
+          </select>
+        </div>
+
+        <div id="opFieldsReplace" class="op-group">
+          <div class="mb-3">
+            <label for="replaceCol" class="form-label small fw-medium">Column</label>
+            <select id="replaceCol" class="form-select">
+              {% for col in columns %}
+                <option value="{{ col }}">{{ col }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="mb-3">
+            <label for="replaceOld" class="form-label small fw-medium">Old value</label>
+            <input type="text" id="replaceOld" class="form-control" placeholder="e.g. N/A">
+          </div>
+          <div class="mb-3">
+            <label for="replaceNew" class="form-label small fw-medium">New value</label>
+            <input type="text" id="replaceNew" class="form-control" placeholder="e.g. Unknown">
+          </div>
+        </div>
+
+        <div id="opFieldsFill" class="op-group d-none">
+          <div class="mb-3">
+            <label for="fillCol" class="form-label small fw-medium">Column</label>
+            <select id="fillCol" class="form-select">
+              {% for col in columns %}
+                <option value="{{ col }}">{{ col }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="mb-3">
+            <label for="fillValue" class="form-label small fw-medium">Fill value</label>
+            <input type="text" id="fillValue" class="form-control" placeholder="e.g. 0 or Unknown">
+          </div>
+        </div>
+
+        <div id="opFieldsExclude" class="op-group d-none">
+          <div class="mb-3">
+            <label for="excludeRows" class="form-label small fw-medium">Original row numbers (comma-separated)</label>
+            <input type="text" id="excludeRows" class="form-control" placeholder="e.g. 2, 5, 10">
+            <div class="form-text">Row 1 is the first data row (header not counted).</div>
+          </div>
+        </div>
+
+        <div id="opFieldsDeduplicate" class="op-group d-none">
+          <div class="mb-3">
+            <label for="dedupCols" class="form-label small fw-medium">Subset of columns (optional)</label>
+            <select id="dedupCols" class="form-select" multiple size="4">
+              {% for col in columns %}
+                <option value="{{ col }}">{{ col }}</option>
+              {% endfor %}
+            </select>
+            <div class="form-text">Leave unselected to compare full rows. First occurrence is kept.</div>
+          </div>
+        </div>
+
+        <button type="submit" class="btn btn-outline-primary w-100">Queue Operation</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="col-lg-7">
+    <div class="card card-elevated p-4 mb-3">
+      <div class="d-flex justify-content-between align-items-center mb-3">
+        <h2 class="h5 fw-semibold mb-0">Queued Operations</h2>
+        <button type="button" class="btn btn-outline-secondary btn-sm" id="clearOpsBtn">Clear All</button>
+      </div>
+      <ul id="queuedOpsList" class="list-group list-group-flush mb-3">
+        <li class="list-group-item px-0 text-muted small">No operations queued yet.</li>
+      </ul>
+      <div class="d-flex flex-wrap gap-2">
+        <button type="button" class="btn btn-primary" id="previewCleanBtn" disabled>
+          <span class="spinner-border spinner-border-sm me-1 d-none" id="cleanSpinner" role="status"></span>
+          Preview Changes
+        </button>
+        <button type="button" class="btn btn-success" id="confirmCleanBtn" disabled>Confirm &amp; Prepare Export</button>
+      </div>
+    </div>
+
+    <div id="cleanPreviewCard" class="card card-elevated p-4 d-none">
+      <h2 class="h5 fw-semibold mb-3">Cleaning Preview</h2>
+      <div class="row g-2 mb-3 text-center">
+        <div class="col-4">
+          <div class="border rounded p-2">
+            <div class="text-muted small">Rows Before</div>
+            <div class="fs-5 fw-bold" id="prevRowsBefore">0</div>
+          </div>
+        </div>
+        <div class="col-4">
+          <div class="border rounded p-2">
+            <div class="text-muted small">Rows After</div>
+            <div class="fs-5 fw-bold" id="prevRowsAfter">0</div>
+          </div>
+        </div>
+        <div class="col-4">
+          <div class="border rounded p-2">
+            <div class="text-muted small">Cells Changed</div>
+            <div class="fs-5 fw-bold" id="prevCellsChanged">0</div>
+          </div>
+        </div>
+      </div>
+
+      <ul id="cleanLogsList" class="small mb-3"></ul>
+
+      <div id="cleanSampleWrap" class="table-responsive d-none mb-3">
+        <table class="table table-sm table-bordered mb-0">
+          <thead class="table-light">
+            <tr>
+              <th>Row #</th>
+              <th>Column</th>
+              <th>Operation</th>
+              <th>Before</th>
+              <th>After</th>
+            </tr>
+          </thead>
+          <tbody id="cleanSampleBody"></tbody>
+        </table>
+      </div>
+
+      <div id="exportReadyWrap" class="alert alert-success d-none mb-0">
+        Cleaning confirmed. The original file remains untouched.
+        <a id="cleanedDownloadLink" href="#" class="btn btn-success btn-sm ms-2">Download Cleaned CSV</a>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{% static 'js/common.js' %}"></script>
+<script src="{% static 'js/cleaning.js' %}"></script>
+<script>
+  window.DataClinicClean.init({
+    cleanUrl: "{% url 'api_dataset_clean' dataset.pk %}",
+  });
+</script>
+{% endblock %}

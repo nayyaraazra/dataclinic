@@ -1,0 +1,69 @@
+{% extends 'base.html' %}
+
+{% block title %}{{ dataset.name }} &mdash; Validation History &mdash; DataClinic{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-3">
+  <div>
+    <h1 class="h3 fw-bold mb-1">{{ dataset.name }}</h1>
+    <p class="text-muted small mb-0">Validation run history (previous runs are always preserved).</p>
+  </div>
+  <div class="d-flex gap-2">
+    <a href="{% url 'datasets:rules' dataset.pk %}" class="btn btn-primary btn-sm">Manage Rules &amp; Run</a>
+    <a href="{% url 'datasets:list' %}" class="btn btn-outline-secondary btn-sm">Back to Library</a>
+  </div>
+</div>
+
+{% include 'datasets/_nav.html' with active_tab='validation' %}
+
+{% if runs %}
+  <div class="card card-elevated overflow-hidden">
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0">
+        <thead class="table-light">
+          <tr>
+            <th>Run</th>
+            <th>Status</th>
+            <th class="text-end">Total Issues</th>
+            <th class="text-end">Rules Evaluated</th>
+            <th>Started</th>
+            <th>Completed</th>
+            <th class="text-end">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for run in runs %}
+            <tr>
+              <td class="fw-medium">#{{ run.pk }}</td>
+              <td>
+                {% if run.status == 'completed' %}
+                  <span class="badge text-bg-success">Completed</span>
+                {% elif run.status == 'failed' %}
+                  <span class="badge text-bg-danger">Failed</span>
+                {% else %}
+                  <span class="badge text-bg-warning">Running</span>
+                {% endif %}
+              </td>
+              <td class="text-end">{{ run.summary.total_issues|default:0 }}</td>
+              <td class="text-end">{{ run.summary.rules_evaluated|default:0 }}</td>
+              <td class="text-muted small text-nowrap">{{ run.started_at|date:"M d, Y H:i" }}</td>
+              <td class="text-muted small text-nowrap">{{ run.completed_at|date:"M d, Y H:i"|default:"—" }}</td>
+              <td class="text-end">
+                <a href="{% url 'datasets:run_detail' run.pk %}" class="btn btn-outline-primary btn-sm">Inspect Issues</a>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+{% else %}
+  <div class="card card-elevated text-center p-5">
+    <h2 class="h5 fw-semibold mb-2">No validation runs yet</h2>
+    <p class="text-muted mb-4">Configure validation rules and run your first check.</p>
+    <div>
+      <a href="{% url 'datasets:rules' dataset.pk %}" class="btn btn-primary">Go to Rules</a>
+    </div>
+  </div>
+{% endif %}
+{% endblock %}
