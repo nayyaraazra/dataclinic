@@ -4,47 +4,48 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>{% block title %}DataClinic{% endblock %}</title>
+    <title>{% block title %}DataClinic · Dataset Quality Inspection &amp; Validation Platform{% endblock %}</title>
+    <link rel="icon" type="image/png" href="{% static 'images/dataclinic-icon.png' %}">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
     <link rel="stylesheet" href="{% static 'css/styles.css' %}">
     {% block extra_head %}{% endblock %}
   </head>
-  <body class="bg-light d-flex flex-column min-vh-100">
-    <nav class="navbar navbar-expand-lg navbar-dark bg-dark border-bottom border-secondary-subtle">
-      <div class="container">
-        <a class="navbar-brand fw-semibold tracking-tight" href="{% url 'landing' %}">
-          <span class="brand-dot me-2"></span>DataClinic
+  <body class="dc-body d-flex flex-column min-vh-100">
+    <nav class="navbar navbar-expand-lg navbar-light bg-white dc-navbar">
+      <div class="container-fluid px-3 px-md-4 px-xl-5">
+        <a class="navbar-brand d-flex align-items-center py-1" href="{% url 'landing' %}" aria-label="DataClinic Home">
+          <img src="{% static 'images/dataclinic-logo.png' %}" alt="DataClinic" class="dc-nav-logo">
         </a>
         <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#mainNav" aria-controls="mainNav" aria-expanded="false" aria-label="Toggle navigation">
           <span class="navbar-toggler-icon"></span>
         </button>
         <div class="collapse navbar-collapse" id="mainNav">
-          <ul class="navbar-nav ms-auto align-items-lg-center gap-lg-2">
+          <ul class="navbar-nav ms-auto align-items-lg-center gap-2 pt-3 pt-lg-0">
             {% if user.is_authenticated %}
               <li class="nav-item">
-                <a class="nav-link" href="{% url 'datasets:list' %}">Datasets</a>
+                <a class="nav-link dc-nav-link" href="{% url 'datasets:list' %}">Datasets</a>
               </li>
               <li class="nav-item">
-                <a class="nav-link" href="{% url 'datasets:upload' %}">Upload</a>
+                <a class="nav-link dc-nav-link" href="{% url 'datasets:upload' %}">Upload</a>
+              </li>
+              <li class="nav-item d-none d-lg-block">
+                <span class="dc-divider-v mx-1" aria-hidden="true"></span>
               </li>
               <li class="nav-item">
-                <span class="nav-link text-secondary small d-none d-lg-inline">|</span>
-              </li>
-              <li class="nav-item">
-                <span class="nav-link text-light-emphasis small">{{ user.username }}</span>
+                <span class="nav-link text-muted small py-1">{{ user.username }}</span>
               </li>
               <li class="nav-item">
                 <form method="post" action="{% url 'accounts:logout' %}" class="d-inline">
                   {% csrf_token %}
-                  <button type="submit" class="btn btn-outline-light btn-sm">Logout</button>
+                  <button type="submit" class="btn btn-outline-secondary btn-sm px-3">Logout</button>
                 </form>
               </li>
             {% else %}
               <li class="nav-item">
-                <a class="nav-link" href="{% url 'accounts:login' %}">Login</a>
+                <a class="nav-link dc-nav-link px-lg-3" href="{% url 'accounts:login' %}">Login</a>
               </li>
               <li class="nav-item">
-                <a class="btn btn-primary btn-sm ms-lg-1" href="{% url 'accounts:register' %}">Register</a>
+                <a class="btn btn-primary dc-btn-primary px-3 py-2" href="{% url 'accounts:register' %}">Register</a>
               </li>
             {% endif %}
           </ul>
@@ -52,7 +53,7 @@
       </div>
     </nav>
 
-    <main class="container py-4 flex-grow-1">
+    <main class="container-fluid px-3 px-md-4 px-xl-5 py-4 flex-grow-1">
       {% if messages %}
         <div class="mb-3">
           {% for message in messages %}
@@ -67,9 +68,19 @@
       {% block content %}{% endblock %}
     </main>
 
-    <footer class="border-top bg-white py-3 mt-auto">
-      <div class="container text-center text-muted small">
-        DataClinic &mdash; Dataset Quality Inspection &amp; Validation Platform
+    <footer class="dc-footer mt-auto">
+      <div class="container-fluid px-3 px-md-4 px-xl-5">
+        <div class="d-flex flex-column flex-md-row align-items-center justify-content-between gap-2 gap-md-4 text-center text-md-start">
+          <a href="{% url 'landing' %}" class="d-inline-flex align-items-center flex-shrink-0" aria-label="DataClinic">
+            <img src="{% static 'images/dataclinic-logo.png' %}" alt="DataClinic" class="dc-footer-logo">
+          </a>
+          <span class="dc-divider-v d-none d-md-inline-block" aria-hidden="true"></span>
+          <div class="dc-footer-text flex-grow-1 text-md-center">
+            DataClinic &middot; Dataset Quality Inspection &amp; Validation Platform
+          </div>
+          <span class="dc-divider-v d-none d-md-inline-block" aria-hidden="true"></span>
+          <div class="dc-footer-text flex-shrink-0">Built for better data.</div>
+        </div>
       </div>
     </footer>
 

@@ -1,12 +1,195 @@
-.brand-dot {
+:root {
+  --dc-navy: #0f1d33;
+  --dc-slate: #4f5d6e;
+  --dc-muted: #64748b;
+  --dc-blue: #0b6ef6;
+  --dc-blue-hover: #095ad0;
+  --dc-pill-bg: #e7f0ff;
+  --dc-pill-text: #1660d6;
+  --dc-border: #e4e9f0;
+  --dc-surface: #fbfcfe;
+  --dc-footer-bg: #f6f8fb;
+}
+
+html,
+body {
+  width: 100%;
+  max-width: 100%;
+  margin: 0;
+  overflow-x: clip;
+}
+
+.dc-body {
+  background-color: var(--dc-surface);
+  color: var(--dc-navy);
+}
+
+/* Navbar */
+.dc-navbar {
+  border-bottom: 1px solid var(--dc-border);
+  padding-top: 0.7rem;
+  padding-bottom: 0.7rem;
+}
+
+.dc-nav-logo {
+  height: 28px;
+  width: auto;
+  display: block;
+}
+
+.dc-nav-link {
+  color: #334155;
+  font-weight: 500;
+  font-size: 0.95rem;
+}
+
+.dc-nav-link:hover {
+  color: var(--dc-navy);
+}
+
+.dc-divider-v {
   display: inline-block;
-  width: 0.65rem;
-  height: 0.65rem;
-  border-radius: 50%;
-  background-color: #0d6efd;
+  width: 1px;
+  height: 18px;
+  background-color: #d6dde6;
   vertical-align: middle;
 }
 
+/* Buttons */
+.dc-btn-primary {
+  background-color: var(--dc-blue);
+  border-color: var(--dc-blue);
+  border-radius: 0.55rem;
+  font-weight: 600;
+  font-size: 0.95rem;
+  box-shadow: 0 2px 6px rgba(11, 110, 246, 0.18);
+}
+
+.dc-btn-primary:hover,
+.dc-btn-primary:focus {
+  background-color: var(--dc-blue-hover);
+  border-color: var(--dc-blue-hover);
+}
+
+.dc-btn-outline {
+  background-color: #ffffff;
+  color: #334155;
+  border: 1px solid #cbd5e1;
+  border-radius: 0.55rem;
+  font-weight: 500;
+  font-size: 0.95rem;
+}
+
+.dc-btn-outline:hover,
+.dc-btn-outline:focus {
+  background-color: #f8fafc;
+  border-color: #94a3b8;
+  color: var(--dc-navy);
+}
+
+.dc-btn-lg {
+  padding: 0.65rem 1.45rem;
+  font-size: 1rem;
+}
+
+/* Landing Hero */
+.dc-hero {
+  width: 100%;
+  min-height: calc(100vh - 170px);
+  display: flex;
+  align-items: center;
+  padding-top: clamp(1.5rem, 4vh, 3rem);
+  padding-bottom: clamp(1.5rem, 4vh, 3rem);
+}
+
+.dc-hero > .row {
+  width: 100%;
+}
+
+.dc-pill {
+  background-color: var(--dc-pill-bg);
+  color: var(--dc-pill-text);
+  font-size: 0.85rem;
+  font-weight: 600;
+  padding: 0.38rem 0.95rem;
+  border-radius: 999px;
+}
+
+.dc-hero-title {
+  color: var(--dc-navy);
+  font-weight: 800;
+  font-size: clamp(2rem, 3.6vw, 3.4rem);
+  line-height: 1.12;
+  letter-spacing: -0.025em;
+  max-width: 16ch;
+}
+
+.dc-hero-subtitle {
+  color: var(--dc-slate);
+  font-size: clamp(1rem, 1.3vw, 1.15rem);
+  line-height: 1.6;
+  max-width: 48ch;
+}
+
+/* Workflow Card */
+.dc-workflow-card {
+  background-color: #ffffff;
+  border: 1px solid var(--dc-border);
+  border-radius: 0.75rem;
+  box-shadow: 0 4px 18px rgba(15, 29, 51, 0.035);
+}
+
+.dc-workflow-title {
+  color: var(--dc-navy);
+  font-weight: 700;
+  font-size: 1.3rem;
+}
+
+.dc-workflow-list li {
+  display: flex;
+  align-items: baseline;
+  gap: 0.65rem;
+  padding: 0.82rem 0;
+  border-bottom: 1px solid #edf0f5;
+  color: #334155;
+  font-size: 0.98rem;
+}
+
+.dc-workflow-list li:first-child {
+  padding-top: 0.45rem;
+}
+
+.dc-workflow-list li:last-child {
+  border-bottom: none;
+  padding-bottom: 0.2rem;
+}
+
+.dc-step-num {
+  color: var(--dc-blue);
+  font-weight: 700;
+  min-width: 1.25rem;
+}
+
+/* Footer */
+.dc-footer {
+  background-color: var(--dc-footer-bg);
+  border-top: 1px solid var(--dc-border);
+  padding-top: 1.15rem;
+  padding-bottom: 1.15rem;
+}
+
+.dc-footer-logo {
+  height: 22px;
+  width: auto;
+  display: block;
+}
+
+.dc-footer-text {
+  color: var(--dc-slate);
+  font-size: 0.88rem;
+}
+
+/* App Components */
 .preview-table {
   font-size: 0.9rem;
 }
@@ -27,8 +210,8 @@
 }
 
 .card-elevated {
-  border: 1px solid rgba(0, 0, 0, 0.08);
-  box-shadow: 0 0.125rem 0.5rem rgba(0, 0, 0, 0.04);
+  border: 1px solid var(--dc-border);
+  box-shadow: 0 0.125rem 0.5rem rgba(15, 29, 51, 0.04);
 }
 
 .chart-container {
@@ -41,7 +224,25 @@
   height: 4px;
 }
 
+@media (max-width: 991.98px) {
+  .dc-hero {
+    min-height: auto;
+  }
+}
+
 @media (max-width: 576px) {
+  .dc-hero-title {
+    max-width: 100%;
+  }
+
+  .dc-nav-logo {
+    height: 24px;
+  }
+
+  .dc-footer-logo {
+    height: 20px;
+  }
+
   .chart-container {
     height: 220px;
   }
