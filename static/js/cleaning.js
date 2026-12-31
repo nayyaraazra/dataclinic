@@ -178,6 +178,39 @@ window.DataClinicClean = (function () {
     });
     document.getElementById('previewCleanBtn').addEventListener('click', () => runClean('preview'));
     document.getElementById('confirmCleanBtn').addEventListener('click', () => runClean('confirm'));
+
+    const resolvedRows = Array.isArray(cfg.resolvedRows) ? cfg.resolvedRows : [];
+    const fillFromResolved = () => {
+      if (resolvedRows.length === 0) return;
+      document.getElementById('opType').value = 'exclude';
+      updateOpFields();
+      document.getElementById('excludeRows').value = resolvedRows.join(', ');
+      showAlert(
+        document.getElementById('cleanAlert'),
+        `Loaded ${resolvedRows.length} row number(s) from Resolved issues. Click "Queue Operation" to add them.`,
+        'info'
+      );
+    };
+    const btnInForm = document.getElementById('excludeResolvedBtn');
+    if (btnInForm) btnInForm.addEventListener('click', fillFromResolved);
+
+    const quickBtn = document.getElementById('quickExcludeResolvedBtn');
+    if (quickBtn) {
+      quickBtn.addEventListener('click', () => {
+        if (resolvedRows.length === 0) return;
+        document.getElementById('opType').value = 'exclude';
+        updateOpFields();
+        document.getElementById('excludeRows').value = resolvedRows.join(', ');
+        queuedOps.push({ type: 'exclude', rows: resolvedRows.slice() });
+        renderQueue();
+        showAlert(
+          document.getElementById('cleanAlert'),
+          `Queued exclusion of ${resolvedRows.length} row(s) from Resolved issues.`,
+          'info'
+        );
+      });
+    }
+
     updateOpFields();
     renderQueue();
   }

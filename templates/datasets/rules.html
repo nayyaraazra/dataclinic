@@ -106,11 +106,31 @@
     <div id="latestRunBanner" class="card card-elevated p-3 mt-3 d-none"></div>
   </div>
 </div>
+
+<!-- Delete rule confirmation modal -->
+<div class="modal fade" id="deleteRuleModal" tabindex="-1" aria-labelledby="deleteRuleModalLabel" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2 class="modal-title h5 fw-semibold" id="deleteRuleModalLabel">Delete rule</h2>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <p class="mb-2">Are you sure you want to delete <strong id="deleteRuleDescription"></strong>?</p>
+        <p class="text-muted small mb-0">Historical issues from past validation runs will be preserved and shown as <em>(deleted rule)</em>.</p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+        <button type="button" class="btn btn-danger" id="confirmDeleteRuleBtn">Delete rule</button>
+      </div>
+    </div>
+  </div>
+</div>
 {% endblock %}
 
 {% block extra_js %}
 <script src="{% static 'js/common.js' %}"></script>
-<script src="{% static 'js/rules.js' %}"></script>
+<script src="{% static 'js/rules.js' %}?v=2"></script>
 <script>
   window.DataClinicRules.init({
     rulesUrl: "{% url 'api_dataset_rules' dataset.pk %}",

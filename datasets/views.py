@@ -6,6 +6,7 @@ import re
 import pandas as pd
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.db.models import Count
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
@@ -22,6 +23,18 @@ ROWS_PER_PAGE = 25
 def _sanitize_filename(name):
     cleaned = re.sub(r'[^A-Za-z0-9_\-]+', '_', name).strip('_')
     return cleaned[:80] or 'dataset'
+
+
+def _format_rule_params(params):
+    if not isinstance(params, dict) or not params:
+        return ''
+    parts = []
+    for key, value in params.items():
+        if isinstance(value, list):
+            parts.append(f'{key}: {", ".join(str(item) for item in value)}')
+        else:
+            parts.append(f'{key}: {value}')
+    return ', '.join(parts)
 
 
 @login_required
@@ -194,6 +207,28 @@ def validation_run_detail(request, run_id):
         set(dataset.columns.values_list('name', flat=True))
         | set(run.issues.values_list('column_name', flat=True))
     )
+    status_counts = {
+        'total': 0,
+        'pending': 0,
+        'reviewed': 0,
+        'resolved': 0,
+        'ignored': 0,
+    }
+    for row in run.issues.values('status').annotate(count=Count('id')):
+        cnt = int(row['count'])
+        status_counts['total'] += cnt
+        if row['status'] in status_counts:
+            status_counts[row['status']] = cnt
+
+    raw_snapshot = run.summary.get('rules_snapshot', []) if isinstance(run.summary, dict) else []
+    rules_snapshot = [
+        {
+            **snap,
+            'params_display': _format_rule_params(snap.get('parameters')),
+        }
+        for snap in raw_snapshot
+    ]
+
     return render(
         request,
         'datasets/run_detail.html',
@@ -203,6 +238,8 @@ def validation_run_detail(request, run_id):
             'statuses': IssueStatus.choices,
             'rule_types': ValidationRule.RuleType.choices,
             'column_names': column_names,
+            'status_counts': status_counts,
+            'rules_snapshot': rules_snapshot,
         },
     )
 
@@ -216,12 +253,28 @@ def dataset_clean(request, pk):
         except Exception:
             pass
     columns = list(dataset.columns.order_by('id').values_list('name', flat=True))
+    latest_run = (
+        dataset.runs.filter(status=ValidationRun.Status.COMPLETED)
+        .order_by('-started_at')
+        .first()
+    )
+    resolved_rows = []
+    if latest_run is not None:
+        resolved_rows = list(
+            latest_run.issues.filter(status=IssueStatus.RESOLVED)
+            .values_list('row_number', flat=True)
+            .distinct()
+            .order_by('row_number')
+        )
     return render(
         request,
         'datasets/clean.html',
         {
             'dataset': dataset,
             'columns': columns,
+            'latest_run': latest_run,
+            'resolved_rows': resolved_rows,
+            'resolved_rows_json': json.dumps(resolved_rows),
         },
     )
 

@@ -81,15 +81,91 @@ class ApiWorkflowAndOwnershipTests(TestCase):
         self.assertEqual(len(issues), 2)
         issue_id = issues[0]['id']
 
-        # Review issue atomically creates IssueReview + updates status
+        # Review issue atomically creates IssueReview + updates status with friendly message
         rresp = self.client.post(
             reverse('api_issue_review', args=[issue_id]),
             data=json.dumps({'status': IssueStatus.IGNORED, 'notes': 'Test row'}),
             content_type='application/json',
         )
         self.assertEqual(rresp.status_code, 200)
-        self.assertEqual(rresp.json()['issue']['status'], IssueStatus.IGNORED)
+        rdata = rresp.json()
+        self.assertTrue(rdata['changed'])
+        self.assertEqual(rdata['issue']['status'], IssueStatus.IGNORED)
+        self.assertEqual(rdata['message'], 'Row 2, email set to Ignored')
+        self.assertEqual(rdata['status_counts']['ignored'], 1)
+        self.assertEqual(rdata['status_counts']['pending'], 1)
         self.assertEqual(IssueReview.objects.filter(issue_id=issue_id, reviewer=self.alice).count(), 1)
+
+        # Re-submitting same status with no note returns empty message and no extra review row
+        noop = self.client.post(
+            reverse('api_issue_review', args=[issue_id]),
+            data=json.dumps({'status': IssueStatus.IGNORED, 'notes': ''}),
+            content_type='application/json',
+        )
+        self.assertEqual(noop.status_code, 200)
+        self.assertFalse(noop.json()['changed'])
+        self.assertEqual(noop.json()['message'], '')
+        self.assertEqual(IssueReview.objects.filter(issue_id=issue_id, reviewer=self.alice).count(), 1)
+
+        # Rules snapshot exists in summary and survives rule deletion; deleted rule label is '(deleted rule)'
+        run_snap = vresp.json()['run']['summary']['rules_snapshot']
+        self.assertEqual(len(run_snap), 1)
+        self.assertEqual(run_snap[0]['column_name'], 'email')
+        self.assertEqual(run_snap[0]['rule_type_label'], 'Email Format')
+
+        # Second run so we can verify bulk review is scoped to run_id only
+        vresp2 = self.client.post(reverse('api_dataset_validate', args=[self.dataset.pk]))
+        run2_id = vresp2.json()['run']['id']
+
+        # Bulk review on run 1 with status=pending filter should change only the 1 remaining pending issue in run 1
+        bresp = self.client.post(
+            reverse('api_run_bulk_review', args=[run_id]),
+            data=json.dumps({
+                'status': IssueStatus.RESOLVED,
+                'notes': 'Bulk fix',
+                'select_all_matching': True,
+                'filters': {'status': IssueStatus.PENDING, 'column': 'email'},
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(bresp.status_code, 200)
+        bdata = bresp.json()
+        self.assertEqual(bdata['changed_count'], 1)
+        self.assertEqual(bdata['message'], '1 issue marked as Resolved')
+        self.assertEqual(bdata['status_counts'], {'total': 2, 'pending': 0, 'reviewed': 0, 'resolved': 1, 'ignored': 1})
+        # Run 2 must remain untouched (both pending)
+        r2_data = self.client.get(reverse('api_run_issues', args=[run2_id])).json()
+        self.assertEqual(r2_data['status_counts']['pending'], 2)
+
+        # Value filter check on Run 2
+        val_filtered = self.client.get(reverse('api_run_issues', args=[run2_id]) + '?value=bad-email').json()
+        self.assertEqual(val_filtered['total_issues'], 2)
+        val_none = self.client.get(reverse('api_run_issues', args=[run2_id]) + '?value=no-match').json()
+        self.assertEqual(val_none['total_issues'], 0)
+
+        # Explicit issue_ids bulk review on Run 2 ignores foreign issue_id from Run 1
+        r2_issue_ids = [i['id'] for i in r2_data['issues']]
+        id_resp = self.client.post(
+            reverse('api_run_bulk_review', args=[run2_id]),
+            data=json.dumps({
+                'status': IssueStatus.RESOLVED,
+                'notes': 'Selected rows',
+                'select_all_matching': False,
+                'issue_ids': [r2_issue_ids[0], issue_id],  # issue_id belongs to Run 1
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(id_resp.status_code, 200)
+        self.assertEqual(id_resp.json()['changed_count'], 1)
+        self.assertEqual(id_resp.json()['status_counts']['resolved'], 1)
+        # Run 1 issue_id must remain IGNORED (untouched by Run 2 bulk review)
+        r1_after = self.client.get(reverse('api_run_issues', args=[run_id])).json()
+        self.assertEqual(r1_after['status_counts']['ignored'], 1)
+
+        # Clean tab links directly to Resolved rows from latest completed run
+        clean_page = self.client.get(reverse('datasets:clean', args=[self.dataset.pk]))
+        self.assertEqual(clean_page.status_code, 200)
+        self.assertContains(clean_page, 'Exclude rows from Resolved issues')
 
         # Clean preview + confirm
         ops = [{'type': 'deduplicate', 'columns': []}]
@@ -114,6 +190,16 @@ class ApiWorkflowAndOwnershipTests(TestCase):
         self.assertIn('Alice_Data_cleaned.csv', exp['Content-Disposition'])
         exported_lines = [line for line in exp.content.decode('utf-8').splitlines() if line]
         self.assertEqual(len(exported_lines), 3)  # header + 2 deduplicated rows
+
+        # Deleting the rule keeps issues as '(deleted rule)' while snapshot still shows 'email'
+        self.client.post(reverse('api_rule_delete', args=[rule_id]))
+        after_del = self.client.get(reverse('api_run_issues', args=[run_id])).json()
+        self.assertEqual(after_del['issues'][0]['rule_type_label'], '(deleted rule)')
+        self.assertEqual(after_del['run']['summary']['rules_snapshot'][0]['column_name'], 'email')
+        detail_page = self.client.get(reverse('datasets:run_detail', args=[run_id]))
+        self.assertEqual(detail_page.status_code, 200)
+        self.assertContains(detail_page, 'Rules Snapshot (1)')
+        self.assertContains(detail_page, 'Email Format')
 
     def test_second_user_gets_404_everywhere(self):
         self.client.force_login(self.alice)
@@ -150,6 +236,7 @@ class ApiWorkflowAndOwnershipTests(TestCase):
             reverse('api_rule_toggle', args=[rule.pk]),
             reverse('api_rule_delete', args=[rule.pk]),
             reverse('api_dataset_validate', args=[self.dataset.pk]),
+            reverse('api_run_bulk_review', args=[run_id]),
             reverse('api_issue_review', args=[issue_id]),
             reverse('api_dataset_clean', args=[self.dataset.pk]),
         ]

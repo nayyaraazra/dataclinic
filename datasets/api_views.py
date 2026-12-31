@@ -6,6 +6,7 @@ import pandas as pd
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
 from django.db import transaction
+from django.db.models import Count
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
@@ -92,6 +93,39 @@ def _serialize_run(run):
         'summary': run.summary,
         'detail_url': reverse('datasets:run_detail', args=[run.pk]),
     }
+
+
+def _filter_run_issues(run, status_filter='', column_filter='', rule_type_filter='', value_filter=''):
+    qs = run.issues.select_related('rule').order_by('row_number', 'column_name', 'id')
+    if status_filter and status_filter in IssueStatus.values:
+        qs = qs.filter(status=status_filter)
+    if column_filter:
+        qs = qs.filter(column_name=column_filter)
+    if rule_type_filter:
+        if rule_type_filter == 'deleted':
+            qs = qs.filter(rule__isnull=True)
+        elif rule_type_filter in ValidationRule.RuleType.values:
+            qs = qs.filter(rule__rule_type=rule_type_filter)
+    if value_filter != '':
+        qs = qs.filter(original_value__icontains=value_filter)
+    return qs
+
+
+def _get_run_status_counts(run):
+    counts = {
+        'total': 0,
+        'pending': 0,
+        'reviewed': 0,
+        'resolved': 0,
+        'ignored': 0,
+    }
+    for row in run.issues.values('status').annotate(count=Count('id')):
+        status = row['status']
+        cnt = int(row['count'])
+        counts['total'] += cnt
+        if status in counts:
+            counts[status] = cnt
+    return counts
 
 
 # ---------------------------------------------------------------------------
@@ -278,22 +312,13 @@ def api_dataset_validate(request, pk):
 @require_GET
 def api_run_issues(request, run_id):
     run = _get_owned_run(request.user, run_id)
-    qs = run.issues.select_related('rule').order_by('row_number', 'column_name', 'id')
-
-    status_filter = request.GET.get('status', '').strip()
-    if status_filter and status_filter in IssueStatus.values:
-        qs = qs.filter(status=status_filter)
-
-    column_filter = request.GET.get('column', '').strip()
-    if column_filter:
-        qs = qs.filter(column_name=column_filter)
-
-    rule_type_filter = request.GET.get('rule_type', '').strip()
-    if rule_type_filter:
-        if rule_type_filter == 'deleted':
-            qs = qs.filter(rule__isnull=True)
-        elif rule_type_filter in ValidationRule.RuleType.values:
-            qs = qs.filter(rule__rule_type=rule_type_filter)
+    qs = _filter_run_issues(
+        run,
+        status_filter=request.GET.get('status', '').strip(),
+        column_filter=request.GET.get('column', '').strip(),
+        rule_type_filter=request.GET.get('rule_type', '').strip(),
+        value_filter=request.GET.get('value', '').strip(),
+    )
 
     paginator = Paginator(qs, ISSUES_PER_PAGE)
     page_obj = paginator.get_page(request.GET.get('page', 1))
@@ -308,7 +333,7 @@ def api_run_issues(request, run_id):
             'status': issue.status,
             'rule_id': issue.rule_id,
             'rule_type': issue.rule.rule_type if issue.rule else None,
-            'rule_type_label': issue.rule.get_rule_type_display() if issue.rule else 'Deleted rule',
+            'rule_type_label': issue.rule.get_rule_type_display() if issue.rule else '(deleted rule)',
             'review_count': issue.reviews.count(),
         }
         for issue in page_obj.object_list
@@ -316,12 +341,87 @@ def api_run_issues(request, run_id):
 
     return JsonResponse({
         'run': _serialize_run(run),
+        'status_counts': _get_run_status_counts(run),
         'issues': issues,
         'page': page_obj.number,
         'total_pages': page_obj.paginator.num_pages,
         'total_issues': page_obj.paginator.count,
         'has_previous': page_obj.has_previous(),
         'has_next': page_obj.has_next(),
+    })
+
+
+@login_required
+@require_POST
+def api_run_bulk_review(request, run_id):
+    run = _get_owned_run(request.user, run_id)
+    data, error_resp = _parse_json_body(request)
+    if error_resp:
+        return error_resp
+
+    action = str(data.get('status') or data.get('action') or '').strip()
+    notes = str(data.get('notes', '')).strip()
+    filters = data.get('filters') if isinstance(data.get('filters'), dict) else {}
+    has_issue_ids = 'issue_ids' in data and data.get('issue_ids') is not None
+    select_all_matching = bool(data.get('select_all_matching', not has_issue_ids))
+
+    if action not in IssueStatus.values:
+        return JsonResponse({'error': f'Invalid review status: "{action}".'}, status=400)
+
+    if select_all_matching or not has_issue_ids:
+        qs = _filter_run_issues(
+            run,
+            status_filter=str(filters.get('status', '')).strip(),
+            column_filter=str(filters.get('column', '')).strip(),
+            rule_type_filter=str(filters.get('rule_type', '')).strip(),
+            value_filter=str(filters.get('value', '')).strip(),
+        )
+    else:
+        raw_ids = data.get('issue_ids')
+        if not isinstance(raw_ids, list) or len(raw_ids) == 0:
+            return JsonResponse({'error': 'Provide a non-empty list of issue IDs.'}, status=400)
+        parsed_ids = []
+        for item in raw_ids:
+            try:
+                parsed_ids.append(int(item))
+            except (TypeError, ValueError):
+                return JsonResponse({'error': f'Invalid issue ID: "{item}".'}, status=400)
+        # Strictly scope to issues belonging to this run
+        qs = run.issues.filter(pk__in=parsed_ids)
+
+    with transaction.atomic():
+        total_matched = qs.count()
+        to_update_qs = qs.exclude(status=action)
+        target_ids = list(to_update_qs.values_list('id', flat=True))
+        changed_count = len(target_ids)
+
+        if target_ids:
+            ValidationIssue.objects.filter(pk__in=target_ids, run=run).update(status=action)
+            reviews = [
+                IssueReview(
+                    issue_id=issue_id,
+                    reviewer=request.user,
+                    action=action,
+                    notes=notes,
+                )
+                for issue_id in target_ids
+            ]
+            IssueReview.objects.bulk_create(reviews, batch_size=500)
+
+    status_label = IssueStatus(action).label
+    if changed_count > 0:
+        noun = 'issue' if changed_count == 1 else 'issues'
+        message = f'{changed_count} {noun} marked as {status_label}'
+    else:
+        message = ''
+
+    return JsonResponse({
+        'changed_count': changed_count,
+        'total_matched': total_matched,
+        'status': action,
+        'status_label': status_label,
+        'message': message,
+        'status_counts': _get_run_status_counts(run),
     })
 
 
@@ -339,29 +439,50 @@ def api_issue_review(request, issue_id):
     if action not in IssueStatus.values:
         return JsonResponse({'error': f'Invalid review status: "{action}".'}, status=400)
 
-    with transaction.atomic():
-        review = IssueReview.objects.create(
-            issue=issue,
-            reviewer=request.user,
-            action=action,
-            notes=notes,
-        )
-        issue.status = action
-        issue.save(update_fields=['status'])
+    previous_status = issue.status
+    changed = previous_status != action
+    review_payload = None
 
-    return JsonResponse({
-        'issue': {
-            'id': issue.pk,
-            'status': issue.status,
-            'review_count': issue.reviews.count(),
-        },
-        'review': {
+    if changed or notes:
+        with transaction.atomic():
+            review = IssueReview.objects.create(
+                issue=issue,
+                reviewer=request.user,
+                action=action,
+                notes=notes,
+            )
+            if changed:
+                issue.status = action
+                issue.save(update_fields=['status'])
+        review_payload = {
             'id': review.pk,
             'action': review.action,
             'notes': review.notes,
             'reviewer': request.user.username,
             'reviewed_at': review.reviewed_at.isoformat(),
+        }
+
+    status_label = IssueStatus(action).label
+    if changed:
+        message = f'Row {issue.row_number}, {issue.column_name} set to {status_label}'
+    elif notes:
+        message = f'Note saved for Row {issue.row_number}, {issue.column_name}'
+    else:
+        message = ''
+
+    return JsonResponse({
+        'changed': changed,
+        'message': message,
+        'status_counts': _get_run_status_counts(issue.run),
+        'issue': {
+            'id': issue.pk,
+            'row_number': issue.row_number,
+            'column_name': issue.column_name,
+            'status': issue.status,
+            'status_label': issue.get_status_display(),
+            'review_count': issue.reviews.count(),
         },
+        'review': review_payload,
     })
 
 

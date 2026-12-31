@@ -203,6 +203,7 @@ def validate_dataframe(df, rules, max_issues_per_rule=MAX_ISSUES_PER_RULE):
     by_rule = {}
     by_rule_type = {}
     by_column = {}
+    rules_snapshot = []
     any_capped = False
 
     for rule in rules:
@@ -212,12 +213,25 @@ def validate_dataframe(df, rules, max_issues_per_rule=MAX_ISSUES_PER_RULE):
 
         col_name = rule.column_name
         rule_key = str(rule.pk) if rule.pk is not None else f'{col_name}:{rule.rule_type}'
+        rule_label = (
+            rule.get_rule_type_display()
+            if hasattr(rule, 'get_rule_type_display')
+            else str(rule.rule_type)
+        )
+        rules_snapshot.append({
+            'rule_id': rule.pk,
+            'column_name': col_name,
+            'rule_type': str(rule.rule_type),
+            'rule_type_label': rule_label,
+            'parameters': dict(rule.parameters or {}),
+        })
 
         if col_name not in df.columns:
             by_rule[rule_key] = {
                 'rule_id': rule.pk,
                 'column_name': col_name,
                 'rule_type': str(rule.rule_type),
+                'rule_type_label': rule_label,
                 'issue_count': 0,
                 'capped': False,
                 'error': f'Column "{col_name}" not found in dataset.',
@@ -235,6 +249,7 @@ def validate_dataframe(df, rules, max_issues_per_rule=MAX_ISSUES_PER_RULE):
             'rule_id': rule.pk,
             'column_name': col_name,
             'rule_type': str(rule.rule_type),
+            'rule_type_label': rule_label,
             'issue_count': count,
             'capped': capped,
         }
@@ -256,6 +271,7 @@ def validate_dataframe(df, rules, max_issues_per_rule=MAX_ISSUES_PER_RULE):
         'total_issues': len(issues),
         'rules_evaluated': len(by_rule),
         'capped': any_capped,
+        'rules_snapshot': rules_snapshot,
         'by_rule': by_rule,
         'by_rule_type': by_rule_type,
         'by_column': by_column,

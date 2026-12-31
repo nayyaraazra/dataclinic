@@ -2,6 +2,8 @@ window.DataClinicRules = (function () {
   const { fetchJson, showAlert, hideAlert, replaceUrlId, createEl } = window.DataClinic;
 
   let config = {};
+  let pendingDeleteRuleId = null;
+  let deleteRuleModal = null;
 
   function formatParams(params) {
     if (!params || Object.keys(params).length === 0) return '—';
@@ -89,7 +91,7 @@ window.DataClinicRules = (function () {
         { type: 'button', className: 'btn btn-outline-danger btn-sm' },
         'Delete'
       );
-      deleteBtn.addEventListener('click', () => handleDelete(rule.id));
+      deleteBtn.addEventListener('click', () => openDeleteModal(rule));
 
       actionsTd.appendChild(toggleBtn);
       actionsTd.appendChild(deleteBtn);
@@ -150,12 +152,18 @@ window.DataClinicRules = (function () {
     }
   }
 
+  function openDeleteModal(rule) {
+    pendingDeleteRuleId = rule.id;
+    document.getElementById('deleteRuleDescription').textContent = `${rule.column_name} · ${rule.rule_type_label}`;
+    deleteRuleModal.show();
+  }
+
   async function handleDelete(ruleId) {
     const alertEl = document.getElementById('rulesAlert');
     hideAlert(alertEl);
     try {
       await fetchJson(replaceUrlId(config.deleteUrlTemplate, ruleId), { method: 'POST' });
-      showAlert(alertEl, 'Rule deleted. Historical issues referencing it are preserved.', 'info');
+      showAlert(alertEl, 'Rule deleted. Historical issues referencing it are preserved as (deleted rule).', 'info');
       await loadRules();
     } catch (err) {
       showAlert(alertEl, err.message, 'danger');
@@ -205,6 +213,14 @@ window.DataClinicRules = (function () {
 
   function init(cfg) {
     config = cfg;
+    deleteRuleModal = new bootstrap.Modal(document.getElementById('deleteRuleModal'));
+    document.getElementById('confirmDeleteRuleBtn').addEventListener('click', async () => {
+      if (!pendingDeleteRuleId) return;
+      const ruleId = pendingDeleteRuleId;
+      pendingDeleteRuleId = null;
+      deleteRuleModal.hide();
+      await handleDelete(ruleId);
+    });
     document.getElementById('ruleType').addEventListener('change', updateParamVisibility);
     document.getElementById('addRuleForm').addEventListener('submit', handleAddRule);
     document.getElementById('runValidationBtn').addEventListener('click', handleRunValidation);
